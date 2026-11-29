@@ -136,7 +136,7 @@ Where it lives in the source: capture runs in [`save_mhr_data.py`](save_mhr_data
 Directions actively being worked toward, not dated promises, priorities shift with feedback:
 
 **Planned**
-- **Moving-camera support**: capture footage from a moving camera, using a camera solve you've made with Blender's own tracker.
+- **Moving-camera support**: capture footage from a moving camera, rather than sticking with still shots.
 - **More rig presets** — ready-made bone maps for other popular rigs.
 - **macOS support**: bringing capture to Apple Silicon Macs, which BlendCap doesn't currently run on.
 - **Resumable captures** — pause and continue a long capture, and recover a crashed run instead of starting it over from scratch.
