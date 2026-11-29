@@ -145,6 +145,7 @@ Directions actively being worked toward, not dated promises, priorities shift wi
 - **Remote GPU capture** — run capture on your own cloud GPU when you don't have a local NVIDIA card ("bring your own pod").
 - **Audio-assisted lip-sync** — use the clip's audio to sharpen mouth shapes during speech.
 - **Dedicated hand capture** — film the hands up close for finer finger detail and combine it with a wider body shot, the way separate face capture already works.
+- **Manual foot contact controls**: fine-tune foot contacts by hand until they're exactly where you want them.
 
 ## Licensing
 
