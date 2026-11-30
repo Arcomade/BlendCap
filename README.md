@@ -106,8 +106,8 @@ The easiest way to use BlendCap is the **paid build**: install it in Blender and
 
 <div align="center">
 
-### → [**Get BlendCap on Gumroad**][store-link] ←
-### → [**Also on Superhive (Blender Market)**][superhive-link] ←
+### → [**Get BlendCap on Superhive (Blender Market)**][superhive-link] ←
+### → [**Also on Gumroad**][store-link] ←
 
 </div>
 
