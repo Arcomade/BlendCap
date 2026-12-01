@@ -200,6 +200,27 @@ def _draw_sac_strip(layout):
     layout.separator()
 
 
+def _draw_gfx_unused_strip(layout):
+    # The dependencies were installed without this laptop's separate
+    # graphics card (helpers.gfx_install_missed_card: the install record
+    # plus one cached registry read), so every capture is far slower
+    # than it should be and nothing else says why. Clears when a
+    # reinstall picks the card up; Hide This Notice in Preferences is
+    # for a card that can never be switched on.
+    from .helpers import gfx_install_missed_card, gfx_notice_hidden
+    if gfx_notice_hidden() or not gfx_install_missed_card():
+        return
+    box = layout.box()
+    box.alert = True
+    col = box.column(align=True)
+    col.label(text="Graphics card not in use", icon='ERROR')
+    col.label(text="BlendCap was installed without it.")
+    col.label(text="See Preferences.")
+    box.operator("blendcap.install_open_prefs", text="Preferences",
+                 icon='PREFERENCES')
+    layout.separator()
+
+
 def _draw_deps_outdated_strip(layout):
     # The installed environment was built for an earlier BlendCap
     # (helpers.deps_outdated). Not hideable by preference: it clears
@@ -1597,6 +1618,7 @@ def draw_blendcap_ui(self, context):
     _draw_update_strip(layout, prefs)
     _draw_sac_strip(layout)
     _draw_lock_strip(layout)
+    _draw_gfx_unused_strip(layout)
     _draw_deps_outdated_strip(layout)
     _draw_install_incomplete_strip(layout)
     _draw_setup_section(layout, hide_setup)

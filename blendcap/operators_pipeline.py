@@ -32,6 +32,9 @@ from .helpers import (
     _invalidate_deps_cache, storage_speed_warning,
     DEPS_REVISION, write_deps_stamp,
     smart_app_control_blocking, SAC_FIX, SAC_ANTIVIRUS,
+    separate_card_state, gfx_install_missed_card, gfx_card_off_for_capture,
+    gfx_notice_hidden, gfx_off_install_note, gfx_unused_capture_note,
+    gfx_off_capture_note, GFX_OFF_HEADER, GFX_UNUSED_HEADER,
     _host_spawn_prefix, _host_spawn_ok, _host_spawn_grant_cmd, _in_flatpak,
     _subprocess_env,
     read_install_marker, is_dependencies_installed,
@@ -538,6 +541,27 @@ def draw_install_wizard(context, layout):
     _draw_flatpak_grant_warning(layout)
 
     box = layout.box()
+    if page == 'GPU_OFF':
+        # The laptop's separate graphics card is switched off: say so
+        # BEFORE anything else, because installing now builds the wrong
+        # setup (helpers.separate_card_state, read on the click that
+        # opened the wizard and again by Check Again).
+        card = separate_card_state() or {}
+        warn = box.column(align=True)
+        warn.alert = True
+        warn.label(text=GFX_OFF_HEADER, icon='ERROR')
+        for line in textwrap.wrap(
+                gfx_off_install_note(card) if card else "", width=70):
+            warn.label(text=line)
+        box.separator()
+        footer = box.row(align=True)
+        footer.scale_y = 1.3
+        footer.operator("blendcap.install_cancel", text="Cancel", icon='X')
+        footer.operator("blendcap.gfx_recheck", text="Check Again",
+                        icon='FILE_REFRESH')
+        footer.operator("blendcap.install_without_card",
+                        text="Install Without It", icon='FORWARD')
+        return
     if page == 'LICENSE':
         _wizard_license(context, box)
     elif page == 'CONFIRM':
@@ -611,7 +635,13 @@ class BLENDCAP_OT_install_dependencies(bpy.types.Operator):
         wm = context.window_manager
         wm.blendcap_install_force = self.force
         wm.blendcap_install_agreed = False
-        wm.blendcap_install_page = 'INTRO'
+        # A laptop whose separate graphics card is switched off right
+        # now (one registry read, on this click): the wizard opens on a
+        # page that says so, with Check Again and Install Without It.
+        card = separate_card_state(refresh=True)
+        wm.blendcap_install_gfx_ack = False
+        wm.blendcap_install_page = (
+            'GPU_OFF' if card and not card['present'] else 'INTRO')
         _load_license_lines(context, "SAM_LICENSE.txt")
         wm.blendcap_install_active = True
         # The wizard is drawn inside the Preferences panel. Started from
@@ -647,7 +677,57 @@ class BLENDCAP_OT_install_cancel(bpy.types.Operator):
         wm.blendcap_install_active = False
         wm.blendcap_install_page = 'INTRO'
         wm.blendcap_install_agreed = False
+        wm.blendcap_install_gfx_ack = False
         _tag_redraw('PREFERENCES')
+        return {'FINISHED'}
+
+
+class BLENDCAP_OT_install_without_card(bpy.types.Operator):
+    """Install Without It, on the wizard's "graphics card is switched
+    off" page: carry on to the intro page. The choice travels to the
+    installer (BLENDCAP_GFX_OFF_ACK) so it does not stop and ask the
+    same question again."""
+    bl_idname = "blendcap.install_without_card"
+    bl_label = "Install Without It"
+    bl_description = ("Continue and set BlendCap up without the graphics "
+                      "card that is switched off. Captures will be much "
+                      "slower")
+    bl_options = {'REGISTER', 'INTERNAL'}
+
+    def execute(self, context):
+        wm = context.window_manager
+        wm.blendcap_install_gfx_ack = True
+        wm.blendcap_install_page = 'INTRO'
+        _tag_redraw('PREFERENCES')
+        return {'FINISHED'}
+
+
+class BLENDCAP_OT_gfx_recheck(bpy.types.Operator):
+    """Check Again, under both graphics card notices: re-read whether
+    the laptop's separate card is on (a registry read) and redraw. On
+    the wizard's page, a card that is on now moves the wizard on."""
+    bl_idname = "blendcap.gfx_recheck"
+    bl_label = "Check Again"
+    bl_description = ("Check whether the graphics card is on now. Click "
+                      "after plugging in the charger or turning the card on")
+    bl_options = {'REGISTER', 'INTERNAL'}
+
+    def execute(self, context):
+        card = separate_card_state(refresh=True)
+        wm = context.window_manager
+        on = bool(card and card['present'])
+        if (getattr(wm, "blendcap_install_active", False)
+                and wm.blendcap_install_page == 'GPU_OFF'
+                and (on or not card)):
+            wm.blendcap_install_page = 'INTRO'
+        _tag_redraw('PREFERENCES', 'VIEW_3D', 'SEQUENCE_EDITOR')
+        if on:
+            self.report({'INFO'}, "The graphics card is on.")
+        elif card:
+            self.report({'WARNING'}, "The graphics card is still "
+                                     "switched off.")
+        else:
+            self.report({'INFO'}, "No switched-off graphics card found.")
         return {'FINISHED'}
 
 
@@ -682,6 +762,11 @@ class BLENDCAP_OT_install_run(bpy.types.Operator):
         # location - or the addon folder itself on an unmigrated
         # legacy install, so a Reinstall repairs in place.
         deps_target = deps_root()
+        # "1" when the user saw the "graphics card is switched off" page
+        # and chose Install Without It: the installer skips its own
+        # copy of that question (install.ps1 / install.sh).
+        gfx_ack = "1" if getattr(context.window_manager,
+                                 "blendcap_install_gfx_ack", False) else "0"
         try:
             if sys.platform == "win32":
                 # Launch in its own console so the user can watch progress;
@@ -701,7 +786,8 @@ class BLENDCAP_OT_install_run(bpy.types.Operator):
                     env=_subprocess_env(
                         {"BLENDCAP_DEPS_DIR": deps_target,
                          "BLENDCAP_ADDON_ROOT": _addon_dir(),
-                         "BLENDCAP_DEPS_REVISION": str(DEPS_REVISION)}),
+                         "BLENDCAP_DEPS_REVISION": str(DEPS_REVISION),
+                         "BLENDCAP_GFX_OFF_ACK": gfx_ack}),
                     creationflags=subprocess.CREATE_NEW_CONSOLE)
             else:
                 # Linux: launch in a VISIBLE terminal so install.sh's own
@@ -738,7 +824,8 @@ class BLENDCAP_OT_install_run(bpy.types.Operator):
                 launch_env = {"BLENDCAP_RUN": run,
                               "BLENDCAP_DEPS_DIR": deps_target,
                               "BLENDCAP_ADDON_ROOT": _addon_dir(),
-                              "BLENDCAP_DEPS_REVISION": str(DEPS_REVISION)}
+                              "BLENDCAP_DEPS_REVISION": str(DEPS_REVISION),
+                              "BLENDCAP_GFX_OFF_ACK": gfx_ack}
                 # Forward the display env so a host terminal can open under
                 # Flatpak (flatpak-spawn gives the host process a bare env).
                 # Deliberately NOT forwarding XAUTHORITY: in the sandbox it
@@ -765,7 +852,8 @@ class BLENDCAP_OT_install_run(bpy.types.Operator):
                         {"BLENDCAP_RUN": run,
                          "BLENDCAP_DEPS_DIR": deps_target,
                          "BLENDCAP_ADDON_ROOT": _addon_dir(),
-                         "BLENDCAP_DEPS_REVISION": str(DEPS_REVISION)})
+                         "BLENDCAP_DEPS_REVISION": str(DEPS_REVISION),
+                         "BLENDCAP_GFX_OFF_ACK": gfx_ack})
                     subprocess.Popen(["bash", "-lc", pick],
                                      cwd=installer_dir, env=native_env)
         except Exception as e:
@@ -776,6 +864,7 @@ class BLENDCAP_OT_install_run(bpy.types.Operator):
         wm = context.window_manager
         wm.blendcap_install_active = False
         wm.blendcap_install_page = 'INTRO'
+        wm.blendcap_install_gfx_ack = False
         _tag_redraw('PREFERENCES')
         self.report({'INFO'},
                     "Installer launched in a new window. First run downloads "
@@ -1369,6 +1458,33 @@ def _multicam_capture_block(context):
         return ""
 
 
+def _gfx_capture_warnings(context):
+    """Graphics card warnings for the Run Capture dialog, as
+    (kind, header, text) tuples:
+      'gfx_off'    the install was built for the laptop's separate card
+                   and the card is switched off right now. Asked on
+                   every click (the charger can come out mid-session).
+      'gfx_unused' the install was built WITHOUT the card. Once per
+                   Blender session; the sidebar strip stays up. Hidden
+                   by the Hide This Notice preference."""
+    out = []
+    try:
+        card = gfx_card_off_for_capture(context)
+        if card:
+            out.append(('gfx_off', GFX_OFF_HEADER, gfx_off_capture_note(card)))
+            return out
+        if (not blendcap_state.get('_gfx_unused_shown')
+                and not gfx_notice_hidden()):
+            card = gfx_install_missed_card()
+            if card:
+                blendcap_state['_gfx_unused_shown'] = True
+                out.append(('gfx_unused', GFX_UNUSED_HEADER,
+                            gfx_unused_capture_note(card)))
+    except Exception:
+        pass
+    return out
+
+
 class BLENDCAP_OT_generate_mocap(bpy.types.Operator):
     bl_idname = "blendcap.generate_mocap"
     bl_label = "Generate Mocap & Preview"
@@ -1437,6 +1553,11 @@ class BLENDCAP_OT_generate_mocap(bpy.types.Operator):
 
                 # Check frame count
                 warnings = []
+                # The laptop's separate graphics card (full body captures
+                # only: previews are quick and face tracking never used
+                # the card). Click-through warnings, never a stop.
+                if props.track_body and not self.is_update_only:
+                    warnings.extend(_gfx_capture_warnings(context))
                 if os.path.exists(video_path):
                     n_frames = _probe_video_frames(video_path, max_frames)
                 elif max_frames > 0:
@@ -1484,6 +1605,13 @@ class BLENDCAP_OT_generate_mocap(bpy.types.Operator):
 
                 if warnings:
                     blendcap_state['_invoke_warnings'] = warnings
+                    if any(w[0] in ('gfx_off', 'gfx_unused') for w in warnings):
+                        # Run Anyway instead of OK (confirm_text is 4.1+).
+                        try:
+                            return context.window_manager.invoke_props_dialog(
+                                self, width=420, confirm_text="Run Anyway")
+                        except TypeError:
+                            pass
                     return context.window_manager.invoke_props_dialog(self, width=420)
         return self.execute(context)
 
@@ -1491,6 +1619,18 @@ class BLENDCAP_OT_generate_mocap(bpy.types.Operator):
         layout = self.layout
         warnings = blendcap_state.get('_invoke_warnings', [])
         for warn in warnings:
+            if warn[0] in ('gfx_off', 'gfx_unused'):
+                col = layout.column(align=True)
+                col.alert = True
+                col.label(text=warn[1], icon='ERROR')
+                for line in textwrap.wrap(warn[2], width=66):
+                    col.label(text=line)
+                if warn[0] == 'gfx_unused':
+                    layout.operator("blendcap.install_open_prefs",
+                                    text="Open Preferences",
+                                    icon='PREFERENCES')
+                layout.separator()
+                continue
             if warn[0] == 'frames':
                 layout.label(text=f"This clip is {warn[1]} frames long.", icon='ERROR')
                 layout.label(text="Processing may take a long time and results can be hard to predict.")

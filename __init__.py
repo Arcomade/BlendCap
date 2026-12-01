@@ -455,6 +455,15 @@ class BLENDCAP_AddonPreferences(bpy.types.AddonPreferences):
     sac_block_seen: bpy.props.BoolProperty(  # type: ignore
         name="Smart App Control blocked a file", default=False,
         options={'HIDDEN'})
+    gfx_unused_notice_hidden: bpy.props.BoolProperty(  # type: ignore
+        name="Hide this notice in the sidebar and before captures",
+        default=False,
+        update=_redraw_viewport_panels,
+        description=(
+            "Stops the sidebar notice and the reminder before a capture "
+            "about dependencies that were installed without this "
+            "laptop's graphics card. For a card that can't be switched "
+            "on. The note in this panel stays either way"))
     hide_clear_all: bpy.props.BoolProperty(  # type: ignore
         name="Hide the \"Clear All\" cache button",
         default=False,
@@ -530,13 +539,15 @@ class BLENDCAP_AddonPreferences(bpy.types.AddonPreferences):
     def _deps_need_action(self, context):
         try:
             from .blendcap.helpers import (deps_outdated, installer_outdated,
-                                           smart_app_control_blocking)
+                                           smart_app_control_blocking,
+                                           gfx_install_missed_card)
             from .blendcap.operators_storage import MOVE_STATE
             if not is_dependencies_installed():
                 return True
             return bool(
                 install_incomplete() or smart_app_control_blocking()
                 or deps_outdated() or installer_outdated()
+                or gfx_install_missed_card()
                 or MOVE_STATE["running"] or deps_in_addon_folder()
                 or getattr(context.window_manager,
                            "blendcap_uninstall_armed", False))
@@ -774,6 +785,7 @@ class BLENDCAP_AddonPreferences(bpy.types.AddonPreferences):
                 row.operator("blendcap.install_dependencies",
                              text="Reinstall Dependencies",
                              icon='FILE_REFRESH').force = True
+            self._draw_gfx_unused(context, box)
             self._draw_deps_outdated(context, box, has_installer)
             self._draw_installer_outdated(context, box)
         elif not has_installer:
@@ -958,6 +970,26 @@ class BLENDCAP_AddonPreferences(bpy.types.AddonPreferences):
                          icon='HELP')
             row.operator("blendcap.deps_mark_rebuilt",
                          text="Dependencies Rebuilt", icon='CHECKMARK')
+
+    def _draw_gfx_unused(self, context, box):
+        """Red note when the dependencies were installed without this
+        laptop's separate graphics card (helpers.gfx_install_missed_card:
+        a cached registry read plus the install record). Sits right
+        under Reinstall Dependencies, which is the fix. Check Again
+        re-reads whether the card is on, for the last sentence."""
+        from .blendcap.helpers import (gfx_install_missed_card,
+                                       gfx_unused_note, GFX_UNUSED_HEADER)
+        card = gfx_install_missed_card()
+        if not card:
+            return
+        note = box.box()
+        note.alert = True
+        col = note.column(align=True)
+        col.label(text=GFX_UNUSED_HEADER, icon='ERROR')
+        _label_wrapped(col, context, gfx_unused_note(card))
+        note.operator("blendcap.gfx_recheck", text="Check Again",
+                      icon='FILE_REFRESH')
+        note.prop(self, "gfx_unused_notice_hidden")
 
     def _draw_sac_notice(self, context, box):
         """Red note when Windows Smart App Control is enforcing

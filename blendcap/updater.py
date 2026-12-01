@@ -54,7 +54,7 @@ from .helpers import (addon_prefs, _addon_dir, _root_package, parse_version,
 UPDATE_INDEX_URL = ("https://raw.githubusercontent.com/Arcomade/BlendCap/"
                     "main/latest.json")
 INDEX_URL_ENV = "BLENDCAP_UPDATE_INDEX_URL"
-STORE_URL = "https://superhivemarket.com/products/blendcap"
+STORE_URL = "https://superhivemarket.com/products/blendcap?ref=9732"
 CHECK_INTERVAL = 24 * 3600.0
 FETCH_TIMEOUT = 5.0
 NOTICE_GIVE_UP_SECONDS = 120.0

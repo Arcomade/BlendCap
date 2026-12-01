@@ -64,6 +64,8 @@ from .operators_pipeline import (
     BLENDCAP_OT_open_docs,
     BLENDCAP_OT_deps_mark_rebuilt,
     BLENDCAP_OT_sac_recheck,
+    BLENDCAP_OT_gfx_recheck,
+    BLENDCAP_OT_install_without_card,
     BLENDCAP_OT_copy_grant_cmd,
     BLENDCAP_OT_uninstall_dependencies,
     BLENDCAP_OT_deps_missing,
@@ -213,6 +215,8 @@ classes = (
     BLENDCAP_OT_open_docs,
     BLENDCAP_OT_deps_mark_rebuilt,
     BLENDCAP_OT_sac_recheck,
+    BLENDCAP_OT_gfx_recheck,
+    BLENDCAP_OT_install_without_card,
     BLENDCAP_OT_copy_grant_cmd,
     BLENDCAP_OT_uninstall_dependencies,
     BLENDCAP_OT_deps_missing,
@@ -722,8 +726,15 @@ def register():
     bpy.types.WindowManager.blendcap_install_page = bpy.props.EnumProperty(
         items=[('INTRO', "Intro", ""),
                ('LICENSE', "License", ""),
-               ('CONFIRM', "Confirm", "")],
+               ('CONFIRM', "Confirm", ""),
+               # shown first when the laptop's separate graphics card
+               # is switched off (helpers.separate_card_state)
+               ('GPU_OFF', "Graphics card off", "")],
         default='INTRO')
+    # The user chose Install Without It on that page; passed to the
+    # installer so it does not ask again.
+    bpy.types.WindowManager.blendcap_install_gfx_ack = bpy.props.BoolProperty(
+        default=False)
     bpy.types.WindowManager.blendcap_install_agreed = bpy.props.BoolProperty(
         name="I have read and agree to the Meta SAM License", default=False)
     bpy.types.WindowManager.blendcap_install_force = bpy.props.BoolProperty(
@@ -1239,6 +1250,7 @@ def unregister():
     del bpy.types.WindowManager.blendcap_license_index
     del bpy.types.WindowManager.blendcap_install_active
     del bpy.types.WindowManager.blendcap_install_page
+    del bpy.types.WindowManager.blendcap_install_gfx_ack
     del bpy.types.WindowManager.blendcap_install_agreed
     del bpy.types.WindowManager.blendcap_install_force
     del bpy.types.WindowManager.blendcap_uninstall_armed

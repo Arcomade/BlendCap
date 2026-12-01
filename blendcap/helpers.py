@@ -1670,6 +1670,343 @@ def sac_blocks_this_process():
         return False
 
 
+# ---------------------------------------------------------------------------
+# A laptop's separate graphics card that is switched off
+# ---------------------------------------------------------------------------
+# Many laptops power their separate graphics card down on battery or in
+# a power saving mode, and it then disappears from Windows completely.
+# The installer looks at the hardware once: run in that state it built
+# the CPU-only setup without a word (found on the second machine,
+# 2026-11-30), and a capture on a CUDA install silently runs on the
+# processor. Windows still remembers the card as a device that is not
+# present, so "has a card that is off" can be told from "has no card":
+#   known    = a display-class instance under Enum\PCI
+#   present  = that instance is listed under Services\<its driver>\Enum,
+#              the volatile list of devices the driver is running now
+#              (checked against every device on that machine: 153 of
+#              154 present devices listed, 0 of 19 absent ones).
+# A handful of registry reads, no program launched. Laptops only: a
+# desktop keeps the same trace after its card was taken out, and that
+# user must not be told the card is "switched off". Read once per
+# session (the first draw that asks) and again on the clicks that
+# matter: Install / Reinstall, Check Again, Run Capture. Every doubtful
+# case returns None, i.e. no notice.
+_DISPLAY_CLASS_GUID = "{4d36e968-e325-11ce-bfc1-08002be10318}"
+_GFX_CACHE = {'read': False, 'card': None}
+GFX_OFF_HEADER = "Graphics card is switched off"
+GFX_UNUSED_HEADER = "Graphics card not in use"
+_GFX_OFF_WHEN = ("This often happens on battery or in a power saving mode.")
+
+
+def gfx_off_install_note(card):
+    """Text of the stop before an install (the installer window says
+    the same, see install.ps1 / install.sh)."""
+    return ("This laptop has a separate graphics card (%s), but it is "
+            "switched off right now. %s Installing now would set BlendCap "
+            "up without it, and captures would be much slower. It is "
+            "recommended to plug in the charger or turn the card on first."
+            % (card['name'], _GFX_OFF_WHEN))
+
+
+def gfx_unused_note(card):
+    """Text of the note for an install that was built without the card.
+    The last sentence follows the card's state right now."""
+    text = ("BlendCap was installed without this laptop's graphics card "
+            "(%s), so captures are running much slower than they should. "
+            "The card was probably switched off during the install, which "
+            "often happens on battery. " % card['name'])
+    if card['present']:
+        return text + ("The card is on now, so you can click Reinstall "
+                       "Dependencies.")
+    return text + ("The card is switched off right now. Plug in the "
+                   "charger or turn it on, then click Reinstall "
+                   "Dependencies.")
+
+
+def gfx_unused_capture_note(card):
+    return ("BlendCap was installed without this laptop's graphics card "
+            "(%s), so this capture will be much slower than it should be. "
+            "To fix it, make sure the card is on, then click Reinstall "
+            "Dependencies in Preferences." % card['name'])
+
+
+def gfx_off_capture_note(card):
+    text = ("BlendCap is set up for %s, but it is switched off right now "
+            "(this often happens on battery). " % card['name'])
+    if card['vendor'] == 'nvidia':
+        return text + ("The capture would run on the processor and take "
+                       "much longer.")
+    return text + ("The capture would run without it, which takes much "
+                   "longer and may not give usable results.")
+
+
+def _gfx_classify(vendor_id, name):
+    """(vendor, is a separate card) by the rules install.ps1 Phase 2
+    uses to tell a separate card from integrated graphics. Keep the two
+    in step. PowerShell's -match ignores case, so these do too."""
+    n = name or ""
+    vendor_id = (vendor_id or "").upper()
+    if re.search(r'Microsoft Basic|Virtual|VMware|VirtualBox|Parallels|'
+                 r'Hyper-V|QXL|Remote Display|DisplayLink', n, re.I):
+        return "", False
+    if vendor_id == "10DE":
+        return "nvidia", True
+    if vendor_id == "1002":
+        if re.search(r'Vega (3|6|7|8|9|10|11)\b', n, re.I):
+            return "amd", False       # Ryzen APU graphics
+        return "amd", bool(re.search(
+            r'\bRX\b|Radeon Pro|Radeon VII|FirePro|\bWX ?\d|\bW\d{4}\b',
+            n, re.I))
+    if vendor_id == "8086":
+        return "intel", bool(re.search(r'\bArc\b', n, re.I))
+    return "", False
+
+
+def _win_driver_runs(winreg, service, instance_id):
+    """True / False: is this device instance in the list of devices its
+    driver is running right now? None when that can't be read."""
+    path = r"SYSTEM\CurrentControlSet\Services\%s\Enum" % service
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path) as k:
+            try:
+                count = int(winreg.QueryValueEx(k, "Count")[0])
+            except FileNotFoundError:
+                return False
+            want = instance_id.upper()
+            for i in range(count):
+                try:
+                    if str(winreg.QueryValueEx(k, str(i))[0]).upper() == want:
+                        return True
+                except OSError:
+                    continue
+            return False
+    except FileNotFoundError:
+        return False          # the driver has no devices running
+    except Exception:
+        return None
+
+
+def _win_separate_cards():
+    """Separate graphics cards Windows knows on this laptop, present or
+    not: [{'name', 'vendor', 'present'}]. None when this is not a laptop
+    or the registry can't be read."""
+    import winreg   # built into python's DLL, not a .pyd
+    HKLM = winreg.HKEY_LOCAL_MACHINE
+    enum = r"SYSTEM\CurrentControlSet\Enum"
+    try:
+        # A built-in battery (ACPI control method battery). A desktop on
+        # a USB battery backup has no such device.
+        winreg.OpenKey(HKLM, enum + r"\ACPI\PNP0C0A").Close()
+    except OSError:
+        return None
+    cards = []
+    with winreg.OpenKey(HKLM, enum + r"\PCI") as pci:
+        i = 0
+        while True:
+            try:
+                dev = winreg.EnumKey(pci, i)
+            except OSError:
+                break
+            i += 1
+            m = re.match(r"VEN_(10DE|1002|8086)&", dev, re.I)
+            if not m:
+                continue
+            try:
+                dk = winreg.OpenKey(pci, dev)
+            except OSError:
+                continue
+            with dk:
+                j = 0
+                while True:
+                    try:
+                        inst = winreg.EnumKey(dk, j)
+                    except OSError:
+                        break
+                    j += 1
+                    try:
+                        with winreg.OpenKey(dk, inst) as ik:
+                            guid = str(winreg.QueryValueEx(ik, "ClassGUID")[0])
+                            if guid.lower() != _DISPLAY_CLASS_GUID:
+                                continue
+                            desc = str(winreg.QueryValueEx(ik, "DeviceDesc")[0])
+                            service = str(winreg.QueryValueEx(ik, "Service")[0])
+                    except OSError:
+                        continue      # not a display device, or no driver
+                    name = desc.rsplit(";", 1)[-1].strip()
+                    vendor, separate = _gfx_classify(m.group(1), name)
+                    if not separate or not name or not service:
+                        continue
+                    if vendor == "nvidia" and service.lower() != "nvlddmkm":
+                        continue      # no NVIDIA driver: a different problem
+                    present = _win_driver_runs(
+                        winreg, service, "PCI\\%s\\%s" % (dev, inst))
+                    if present is None:
+                        continue
+                    cards.append({'name': name, 'vendor': vendor,
+                                  'present': bool(present)})
+    return cards
+
+
+def _linux_separate_cards():
+    """Linux counterpart, NVIDIA only and NOT TESTED ON HARDWARE (no
+    Linux laptop with a switchable card to measure on, 2026-11-30).
+    Reports a card only when all of this holds: a battery, an NVIDIA
+    display device on the PCI bus, NVIDIA's own driver installed. It is
+    "present" when that driver is loaded. A card with no NVIDIA driver
+    (nouveau, or none) is a different situation: no notice. Modes that
+    take the card off the bus leave nothing to see: no notice."""
+    import glob
+    if not glob.glob("/sys/class/power_supply/BAT*"):
+        return None
+    found = False
+    for d in glob.glob("/sys/bus/pci/devices/*"):
+        try:
+            with open(os.path.join(d, "vendor")) as f:
+                if f.read().strip().lower() != "0x10de":
+                    continue
+            with open(os.path.join(d, "class")) as f:
+                if not f.read().strip().lower().startswith("0x03"):
+                    continue
+        except OSError:
+            continue
+        found = True
+        break
+    if not found or not shutil.which("nvidia-smi"):
+        return []
+    return [{'name': "NVIDIA graphics card", 'vendor': "nvidia",
+             'present': os.path.exists("/proc/driver/nvidia/version")}]
+
+
+def separate_card_state(refresh=False):
+    """The card BlendCap would use on this laptop, or None:
+    {'name', 'vendor' ('nvidia' / 'amd' / 'intel'), 'present'}.
+    An NVIDIA card comes first, then a separate AMD or Intel one; a
+    present card is preferred over a remembered one of the same maker.
+    None on a desktop, with no separate card, on a Mac, or when unsure."""
+    if _GFX_CACHE['read'] and not refresh:
+        return _GFX_CACHE['card']
+    card = None
+    # Testing override, development builds only (same pattern as
+    # BLENDCAP_SAC_STATE): BLENDCAP_GFX_STATE=ON / OFF / NONE, with an
+    # optional BLENDCAP_GFX_NAME, so the notices can be seen on a
+    # machine that has no switchable card.
+    forced = os.environ.get("BLENDCAP_GFX_STATE", "").strip().upper()
+    dev = False
+    if forced in ('ON', 'OFF', 'NONE'):
+        try:
+            from .updater import is_dev_build
+            dev = is_dev_build()
+        except Exception:
+            dev = False
+    if dev:
+        if forced != 'NONE':
+            name = (os.environ.get("BLENDCAP_GFX_NAME", "").strip()
+                    or "NVIDIA GeForce RTX 5060 Laptop GPU")
+            vendor = ("nvidia" if re.search(r'nvidia|geforce|rtx|gtx', name, re.I)
+                      else "intel" if re.search(r'intel|\barc\b', name, re.I)
+                      else "amd")
+            card = {'name': name, 'vendor': vendor, 'present': forced == 'ON'}
+    else:
+        try:
+            if sys.platform == "win32":
+                cards = _win_separate_cards()
+            elif sys.platform.startswith("linux"):
+                cards = _linux_separate_cards()
+            else:
+                cards = None
+        except Exception:
+            cards = None
+        if cards:
+            order = {'nvidia': 0, 'amd': 1, 'intel': 1}
+            cards.sort(key=lambda c: (order.get(c['vendor'], 2),
+                                      not c['present']))
+            first = cards[0]
+            # AMD and Intel share a rank: any present one of the two
+            # means the DirectML setup has its card.
+            if first['vendor'] != 'nvidia':
+                on = [c for c in cards if c['present']]
+                first = on[0] if on else first
+            card = dict(first)
+    _GFX_CACHE['read'] = True
+    _GFX_CACHE['card'] = card
+    return dict(card) if card else None
+
+
+def _install_tier():
+    """(gpu_type, extra, description) the installer recorded, lowercase
+    except the description."""
+    marker = read_install_marker() or {}
+    return ((marker.get("gpu_type") or "").lower(),
+            (marker.get("extra") or "").lower(),
+            str(marker.get("gpu_description") or ""))
+
+
+def gfx_install_missed_card(refresh=False):
+    """The card, when the dependencies were installed WITHOUT this
+    laptop's separate graphics card (it was switched off at the time);
+    None otherwise. Does not need the card to be on now.
+      NVIDIA card known     -> wrong unless the install is the CUDA one
+      AMD / Intel card known -> wrong when the install is CPU-only, but
+                               not when the installer saw the card and
+                               DirectML refused to start on it."""
+    try:
+        if not is_dependencies_installed():
+            return None
+        gtype, extra, desc = _install_tier()
+        if not gtype and not extra:
+            return None       # no record (source build): can't tell
+        card = separate_card_state(refresh)
+        if not card:
+            return None
+        if card['vendor'] == 'nvidia':
+            if sys.platform == "win32":
+                wrong = gtype != "nvidia" and extra != "cuda"
+            else:
+                wrong = gtype == "cpu-linux"
+        else:
+            wrong = (gtype == "cpu-win"
+                     and "directml failed" not in desc.lower())
+        return card if wrong else None
+    except Exception:
+        return None
+
+
+def gfx_card_off_for_capture(context=None):
+    """The card, when the install was built for it and it is switched
+    off right now (re-read on every call: this is asked on the Run
+    Capture click, and the state changes when the charger comes out).
+    None when the user chose the CPU Only backend themselves."""
+    try:
+        card = separate_card_state(refresh=True)
+        if not card or card['present']:
+            return None
+        prefs = addon_prefs(context)
+        if prefs is not None and getattr(prefs, "capture_backend", 'AUTO') == 'CPU':
+            return None
+        gtype, extra, _desc = _install_tier()
+        if card['vendor'] == 'nvidia':
+            ok = gtype == "nvidia" or extra == "cuda"
+        else:
+            ok = gtype == "amd-intel-win" or extra == "directml"
+        return card if ok else None
+    except Exception:
+        return None
+
+
+def gfx_notice_hidden():
+    """The user pressed Hide This Notice under the "installed without
+    your graphics card" note (a card that can never be switched on: a
+    fault, or a company laptop locked to integrated graphics). Hides
+    the sidebar strip and the capture popup; the note in preferences
+    stays."""
+    try:
+        prefs = addon_prefs()
+        return bool(prefs is not None
+                    and getattr(prefs, "gfx_unused_notice_hidden", False))
+    except Exception:
+        return False
+
+
 def _license_path(filename):
     """Absolute path to a bundled license file. LICENSE and NOTICE.txt
     live at the addon root; the third-party texts (SAM_LICENSE.txt,
