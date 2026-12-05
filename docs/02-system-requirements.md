@@ -47,8 +47,8 @@ BlendCap's body capture runs a large pose estimation model. A capable GPU is wha
 
 ### AMD / Intel GPUs: experimental
 - **Recommended minimum:** an AMD RX 6000 series card or newer, or a discrete Intel Arc card, no integrated graphics.
-- **Windows (AMD/Intel):** supported on an **experimental** basis through DirectML. The code path is in place but has not been hardware-validated across the range of cards, so treat it as best-effort.
-- **Linux (AMD):** experimental GPU acceleration via ROCm on supported discrete AMD cards (RX 6000 / 7000 class). Without a supported AMD GPU stack, Linux falls back to CPU-only capture.
+- **Windows (AMD/Intel):** supported on an **experimental** basis through DirectML. It has been confirmed on an RX 7900 XT so far. Other cards may vary, so treat it as best-effort.
+- **Linux (AMD):** experimental GPU acceleration via ROCm on supported discrete AMD cards (RX 6800 / 6900, RX 7000 and RX 9000 series, confirmed on an RX 9070 XT so far). The installer tests the card before it finishes. Without a supported AMD GPU stack, Linux falls back to CPU-only capture.
 
 ### CPU-only: works, but slow
 A **CPU Only** capture mode is available as a universal fallback. It needs no GPU and should complete a capture on basically any machine, but it is **much slower** than GPU capture, expect to leave longer clips running. Use it for short tests, or when no supported GPU is available.

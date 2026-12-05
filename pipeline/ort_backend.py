@@ -87,8 +87,158 @@ _EP_PRIORITY = [
 ]
 
 
+# -- DirectML: which graphics adapter ----------------------------------
+# A DirectML session created with the provider's name alone runs on
+# whatever adapter ONNX Runtime picks, and nothing says which. On a
+# computer with two (integrated graphics plus a separate card) that is
+# a guess we cannot see into from a support ticket (Klaus Peters,
+# 2026-11-30: RX 7900 XT, 5 to 10 seconds a frame). So the adapter is
+# chosen here, on purpose, and named in the capture log:
+#   - list the adapters the way Windows hands them out (DXGI);
+#   - leave out software adapters (Microsoft Basic Render Driver);
+#   - take the one with the most dedicated video memory (a separate
+#     card has gigabytes, integrated graphics a fraction of one);
+#   - pass its number as the provider's device_id (checked 2026-12-01
+#     on a Radeon 780M + RTX 5060 laptop: device_id follows this order).
+# BLENDCAP_DML_ADAPTER=<number> overrides the choice (a support tool).
+# If the list cannot be read, DirectML is asked for the fastest adapter
+# instead (performance_preference), which needs no number.
+_DML_ADAPTER = {'done': False, 'index': None, 'name': "", 'note': ""}
+
+
+def list_dxgi_adapters():
+    """[(index, name, vendor_id, dedicated_bytes, is_software)] in the
+    order Windows hands the adapters out. [] off Windows or on any
+    failure (never raises: a capture must not die over a listing)."""
+    if sys.platform != "win32":
+        return []
+    try:
+        import ctypes
+        import uuid
+
+        class _GUID(ctypes.Structure):
+            _fields_ = [("d1", ctypes.c_ulong), ("d2", ctypes.c_ushort),
+                        ("d3", ctypes.c_ushort), ("d4", ctypes.c_ubyte * 8)]
+
+        class _LUID(ctypes.Structure):
+            _fields_ = [("low", ctypes.c_ulong), ("high", ctypes.c_long)]
+
+        class _DESC1(ctypes.Structure):
+            _fields_ = [("Description", ctypes.c_wchar * 128),
+                        ("VendorId", ctypes.c_uint), ("DeviceId", ctypes.c_uint),
+                        ("SubSysId", ctypes.c_uint), ("Revision", ctypes.c_uint),
+                        ("DedicatedVideoMemory", ctypes.c_size_t),
+                        ("DedicatedSystemMemory", ctypes.c_size_t),
+                        ("SharedSystemMemory", ctypes.c_size_t),
+                        ("AdapterLuid", _LUID), ("Flags", ctypes.c_uint)]
+
+        def vcall(ptr, index, restype, *argtypes):
+            vtbl = ctypes.cast(ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))
+            return ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *argtypes)(
+                vtbl.contents[index])
+
+        u = uuid.UUID("770aae78-f26f-4dba-a829-253c83d1b387")   # IDXGIFactory1
+        iid = _GUID()
+        iid.d1, iid.d2, iid.d3 = u.fields[0], u.fields[1], u.fields[2]
+        for i, b in enumerate(u.bytes[8:]):
+            iid.d4[i] = b
+        factory = ctypes.c_void_p()
+        if ctypes.windll.dxgi.CreateDXGIFactory1(
+                ctypes.byref(iid), ctypes.byref(factory)) != 0 or not factory:
+            return []
+        out = []
+        # IDXGIFactory1::EnumAdapters1 = slot 12, IDXGIAdapter1::GetDesc1 =
+        # slot 10, IUnknown::Release = slot 2.
+        enum1 = vcall(factory, 12, ctypes.c_long, ctypes.c_uint,
+                      ctypes.POINTER(ctypes.c_void_p))
+        i = 0
+        while i < 16:
+            adapter = ctypes.c_void_p()
+            if enum1(factory, i, ctypes.byref(adapter)) != 0 or not adapter:
+                break
+            desc = _DESC1()
+            vcall(adapter, 10, ctypes.c_long,
+                  ctypes.POINTER(_DESC1))(adapter, ctypes.byref(desc))
+            out.append((i, desc.Description.strip(), int(desc.VendorId),
+                        int(desc.DedicatedVideoMemory),
+                        bool(desc.Flags & 2) or desc.VendorId == 0x1414))
+            vcall(adapter, 2, ctypes.c_ulong)(adapter)
+            i += 1
+        vcall(factory, 2, ctypes.c_ulong)(factory)
+        return out
+    except Exception:
+        return []
+
+
+def pick_dml_adapter(adapters=None, override=None):
+    """(index or None, name, one-line note) for the DirectML adapter.
+    `adapters` / `override` are for tests; by default the machine's own
+    list and BLENDCAP_DML_ADAPTER."""
+    if adapters is None:
+        adapters = list_dxgi_adapters()
+    if override is None:
+        override = os.environ.get("BLENDCAP_DML_ADAPTER", "").strip()
+    hardware = [a for a in adapters if not a[4]]
+    if override != "":
+        try:
+            want = int(override)
+            for a in adapters:
+                if a[0] == want:
+                    return want, a[1], (f"adapter {want} of {len(hardware)}, "
+                                        "chosen by BLENDCAP_DML_ADAPTER")
+        except ValueError:
+            pass
+    if not hardware:
+        return None, "", "no adapter list; DirectML asked for the fastest one"
+    best = max(hardware, key=lambda a: (a[3], -a[0]))
+    gb = best[3] / 2 ** 30
+    if len(hardware) == 1:
+        note = f"the only graphics adapter, {gb:.1f} GB"
+    else:
+        others = ", ".join(a[1] for a in hardware if a[0] != best[0])
+        note = (f"adapter {best[0]} of {len(hardware)}, {gb:.1f} GB, the one "
+                f"with the most video memory; not used: {others}")
+    return best[0], best[1], note
+
+
+def dml_adapter():
+    """The choice, made once per process: (index or None, name, note)."""
+    if not _DML_ADAPTER['done']:
+        idx, name, note = pick_dml_adapter()
+        _DML_ADAPTER.update(done=True, index=idx, name=name, note=note)
+    return _DML_ADAPTER['index'], _DML_ADAPTER['name'], _DML_ADAPTER['note']
+
+
+def _dml_provider():
+    idx, _name, _note = dml_adapter()
+    if idx is None:
+        return ("DmlExecutionProvider",
+                {"performance_preference": "high_performance"})
+    return ("DmlExecutionProvider", {"device_id": str(idx)})
+
+
+def _provider_name(p):
+    return p if isinstance(p, str) else p[0]
+
+
+def report_active_ep(tag, wanted, active):
+    """Lines for the capture log: which adapter DirectML runs on, and a
+    loud one when a graphics-card provider was asked for and ONNX
+    Runtime fell back to the processor (it does that without a word,
+    and the capture then takes seconds per frame)."""
+    first = _provider_name(wanted[0]) if wanted else ""
+    if active == "DmlExecutionProvider":
+        _idx, name, note = dml_adapter()
+        print(f"[{tag}] DirectML adapter: {name or 'not named'} ({note})")
+    if first != "CPUExecutionProvider" and active == "CPUExecutionProvider":
+        print(f"[{tag}] WARNING: {describe_ep(first)} could not start, so this "
+              "step is running on the PROCESSOR. The capture will be much "
+              "slower than it should be.")
+
+
 def select_providers(prefer: Optional[List[str]] = None) -> List[str]:
-    """Return providers in install-priority order, filtered to what's available."""
+    """Return providers in install-priority order, filtered to what's available.
+    The DirectML entry carries the chosen adapter (see dml_adapter)."""
     # [BlendCap] Full-CPU escape hatch for memory-constrained / unstable GPUs
     # (e.g. shared-memory iGPUs that OOM-reboot under the DirectML backbone
     # arena). BLENDCAP_ORT_CPU=1 forces every ORT session onto the CPU EP,
@@ -103,7 +253,8 @@ def select_providers(prefer: Optional[List[str]] = None) -> List[str]:
     chosen = [p for p in priority if p in available]
     if not chosen:
         chosen = ["CPUExecutionProvider"]
-    return chosen
+    return [_dml_provider() if p == "DmlExecutionProvider" else p
+            for p in chosen]
 
 
 def describe_ep(ep: str) -> str:
@@ -180,6 +331,8 @@ class OrtDinov3Backbone(nn.Module):
         if verbose:
             print(f"[OrtDinov3Backbone] Active EP: {self._active_ep} "
                   f"({describe_ep(self._active_ep)})")
+            report_active_ep("OrtDinov3Backbone", self._providers,
+                             self._active_ep)
             print(f"[OrtDinov3Backbone] I/O: {self._input_name} -> "
                   f"{self._output_name}")
 
@@ -322,6 +475,8 @@ class OrtMoGeEncoder(nn.Module):
         if verbose:
             print(f"[OrtMoGeEncoder] Active EP: {self._active_ep} "
                   f"({describe_ep(self._active_ep)})")
+            report_active_ep("OrtMoGeEncoder", self._providers,
+                             self._active_ep)
             print(f"[OrtMoGeEncoder] Inputs: {sorted(inputs)}, "
                   f"Outputs: {outputs}")
 

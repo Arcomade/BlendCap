@@ -52,7 +52,7 @@ BlendCap reconstructs a full **performance**, body, hands, and face, from an ord
 - **Retarget onto your rig**: Rigify, Auto-Rig Pro, CloudRig, Mixamo and custom rigs, in both **FK and IK**, with included presets and a visual bone-map editor.
 - **Capture cleanup built in**: foot grounding and locking, depth-noise filtering, smoothing, tracking-failure repair, and per-take camera-angle correction.
 - **Runs fully offline** after setup, your footage never leaves your machine.
-- **GPU-accelerated** on NVIDIA, with AMD/Intel paths that install automatically but aren't hardware-validated yet, and a CPU-only fallback.
+- **GPU-accelerated** on NVIDIA, with AMD/Intel paths that install automatically and are confirmed on a small number of AMD cards so far, and a CPU-only fallback.
 
 ## See it in action
 
@@ -90,7 +90,7 @@ BlendCap reconstructs a full **performance**, body, hands, and face, from an ord
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Blender**        | 4.2 or newer                                                                                                                                                                                                                                                                                |
 | **OS**             | Windows 10/11 (fully supported) · Linux, including Flatpak Blender (supported) · macOS (not yet supported)                                                                                                                                                                                  |
-| **GPU**            | NVIDIA RTX 20 / GTX 16 series or newer, 6 GB+ VRAM recommended. AMD/Intel paths install automatically but aren't hardware-validated yet, recommended minimum an AMD RX 6000 series card or newer, or a discrete Intel Arc card, no integrated graphics; CPU-only fallback available (slow). |
+| **GPU**            | NVIDIA RTX 20 / GTX 16 series or newer, 6 GB+ VRAM recommended. AMD/Intel paths install automatically and are confirmed on an RX 7900 XT (Windows) and an RX 9070 XT (Linux) so far, recommended minimum an AMD RX 6000 series card or newer, or a discrete Intel Arc card, no integrated graphics; CPU-only fallback available (slow). |
 | **Disk / network** | ~32 GB free for models + dependencies; internet needed once for the ~11 GB setup download. Capture itself runs offline.                                                                                                                                                                     |
 
 See the full [system requirements](#documentation) in the documentation for the GPU tiers and the CPU-only fallback.
@@ -102,7 +102,7 @@ The easiest way to use BlendCap is the **paid build**: install it in Blender and
 - One-click dependency installer (no terminal, no manual Python)
 - Bundled model access, so the ~11 GB setup just works
 - Updates and support
-- Validated on Windows and Linux with NVIDIA GPUs; AMD/Intel paths install automatically but aren't hardware-validated yet.
+- Validated on Windows and Linux with NVIDIA GPUs; AMD/Intel paths install automatically and are confirmed on a small number of AMD cards so far.
 
 <div align="center">
 

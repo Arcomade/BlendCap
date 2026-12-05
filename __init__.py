@@ -772,7 +772,12 @@ class BLENDCAP_AddonPreferences(bpy.types.AddonPreferences):
             details = []
             gpu = marker.get("gpu_description") or marker.get("gpu_type")
             if gpu:
-                details.append(f"GPU: {gpu}")
+                # AMD / Intel installs record the adapter the install
+                # test ran on (install.ps1, item 52): the name is what
+                # support needs first on a two-adapter computer.
+                adapter = str(marker.get("gpu_adapter") or "").strip()
+                details.append(f"GPU: {gpu}, {adapter}" if adapter
+                               else f"GPU: {gpu}")
             if marker.get("torch_version"):
                 details.append(f"torch {marker['torch_version']}")
             if marker.get("ort_version"):

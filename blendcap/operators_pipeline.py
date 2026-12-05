@@ -803,7 +803,17 @@ class BLENDCAP_OT_install_run(bpy.types.Operator):
                 # Debian/Ubuntu/Mint /bin/sh is dash, which aborts at line 1
                 # of pipefail and writes nothing - the old Popen(["/bin/sh",
                 # launcher]) silently died there.
-                run = 'cd %s; bash ./install.sh' % shlex.quote(installer_dir)
+                # /usr/sbin and /sbin go on the PATH INSIDE the command:
+                # install.sh calls ldconfig by bare name, and Debian keeps
+                # those folders off a regular user's PATH, so the libGL
+                # check failed with libGL installed (item 53). It has to
+                # be here and not in the Popen env, because the terminal
+                # runs this through a login shell (bash -lc) and Debian's
+                # login profile resets the PATH. Appended; harmless where
+                # they are already there. Covers installers from before
+                # the fix, which the addon may still be launching.
+                run = ('cd %s; PATH="$PATH:/usr/sbin:/sbin" bash ./install.sh'
+                       % shlex.quote(installer_dir))
                 # Try common terminals in order; fall back to a headless
                 # detached run (servers / minimal images with no terminal).
                 pick = (

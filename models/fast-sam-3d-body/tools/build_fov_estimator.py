@@ -88,6 +88,20 @@ class TRTEncoderWrapper:
         return features
 
 
+def _moge_use_fp16(device):
+    """[BlendCap CPU-speed patch - keep when re-vendoring the Fast lib]
+    MoGe's infer() wraps the model in float16 autocast by default
+    (use_fp16=True). That is right on a graphics card and ruinous on a
+    processor: a CPU has no fast float16 convolutions, so every one of
+    MoGe's ~50 convolutions runs in a slow software path. Measured
+    2026-12-02 on a Ryzen laptop, a 240x320 picture: 182 s with it, of
+    which 177 s inside torch.conv2d. That was the "first frame takes two
+    minutes" of every capture whose torch runs on the processor, which is
+    every AMD / Intel (DirectML) and every CPU-only capture. On a processor
+    the model stays in float32."""
+    return not str(device).lower().startswith("cpu")
+
+
 class FOVEstimator:
     def __init__(self, name="moge2", device="cuda", **kwargs):
         self.device = device
@@ -209,7 +223,8 @@ def run_moge(model, input_image, device, fixed_size=0, resolution_level=9):
     print(f"          [DEBUG] Model: MoGe2 (FOV Estimator), input_dtype: {input_tensor.dtype}, param_dtype: {model_dtype}, input_size: {size_str}, resolution_level: {resolution_level}")
 
     # Infer w/ MoGe2
-    moge_data = model.infer(input_tensor, resolution_level=resolution_level)
+    moge_data = model.infer(input_tensor, resolution_level=resolution_level,
+                            use_fp16=_moge_use_fp16(device))
 
     # get intrinsics
     intrinsics = denormalize_f(moge_data["intrinsics"].cpu().numpy(), H, W)
@@ -265,7 +280,8 @@ def run_moge_fast(model, input_image, device, fixed_size=0, resolution_level=9):
         print("  [FOV_FAST] Patched MoGe2 (skipping normal_head only)")
 
     # Run normal infer (but normal_head is now a no-op)
-    moge_data = model.infer(input_tensor, resolution_level=resolution_level)
+    moge_data = model.infer(input_tensor, resolution_level=resolution_level,
+                            use_fp16=_moge_use_fp16(device))
 
     # Get intrinsics
     intrinsics = denormalize_f(moge_data["intrinsics"].cpu().numpy(), H, W)

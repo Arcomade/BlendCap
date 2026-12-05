@@ -30,10 +30,40 @@
 # install looks fine, then capture fails with "no kernel image is
 # available". GTX 10-series (Pascal) and older are not supported.
 #
-# This file pins the supported NVIDIA / CUDA 12.8 path. Other GPU backends
-# (AMD ROCm on Linux, DirectML on Windows, Apple MPS) use different torch
-# builds from different indexes - see the optional-dependency extras in
-# installer/pyproject.toml rather than editing the torch lines below.
+# This file pins the supported NVIDIA / CUDA 12.8 path. For other hardware,
+# replace the four torch / onnxruntime lines below (and the --extra-index-url
+# line) with one of these sets. Everything else in this file stays the same.
+#
+#   AMD on Linux (ROCm):
+#       --extra-index-url https://download.pytorch.org/whl/rocm7.1
+#       torch==2.10.0+rocm7.1
+#       torchvision==0.25.0+rocm7.1
+#       torchaudio==2.10.0+rocm7.1
+#       onnxruntime==1.26.0
+#     Use this exact build. It is the one confirmed on real hardware (a
+#     Radeon RX 9070 XT). On the same card, torch 2.6.0+rocm6.2.4 does not
+#     start, and torch 2.8.0+rocm6.4 starts, runs fast and gives wrong poses
+#     with no error. Covers RX 6800 / 6900, RX 7000 and RX 9000 series
+#     cards. Needs a working ROCm runtime on the system (`rocminfo` must
+#     list your card).
+#
+#   AMD / Intel on Windows (DirectML):
+#       torch==2.4.1
+#       torchvision==0.19.1
+#       torch-directml==0.2.5.dev240914
+#       onnxruntime-directml==1.24.4
+#     Only one step runs on the graphics card here, so the onnx/ files
+#     listed below are REQUIRED on this path. In Preferences > Add-ons >
+#     BlendCap, set Capture Backend to "Non-NVIDIA - DirectML / ONNX".
+#     Integrated graphics are not supported.
+#
+#   No supported graphics card (CPU only, slow):
+#       torch==2.6.0
+#       torchvision==0.21.0
+#       torchaudio==2.11.0
+#       onnxruntime==1.26.0
+#     The onnx/ files are REQUIRED here too. Set Capture Backend to
+#     "CPU Only".
 --extra-index-url https://download.pytorch.org/whl/cu128
 
 torch==2.7.1+cu128
